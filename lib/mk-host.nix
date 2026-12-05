@@ -180,6 +180,8 @@ let
     ];
     text = ''
       export IH_HOST_TEMPLATE=${hostRepoTemplate}
+      # The settings schema of this option root: bootstrap-host reads the host name's rule from it.
+      export IH_SCHEMA=${ih.packages.${system}.settingsSchema}
       # Overridable, to point a trial run at a checkout (path:/…) instead of GitHub.
       export IH_UPSTREAM="''${IH_UPSTREAM:-${upstream}}"
       export IH_HOST_ROOT=${lib.escapeShellArg optionRoot}
