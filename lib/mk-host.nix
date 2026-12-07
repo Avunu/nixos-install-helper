@@ -63,6 +63,12 @@
   # Machine modules, layered over `module`.
   modules ? [ ],
   specialArgs ? { },
+  # Where this machine's own files sit, relative to the repository root. "."
+  # (the default) is a repository holding one machine. "hosts/<name>" lets one
+  # repository hold several, each with its own mkHost call and hostDir:
+  # <hostDir>/<optionRoot>-settings.json and <hostDir>/secrets/key.age.
+  # secrets/github-token.age stays at the root, shared by all of them.
+  hostDir ? ".",
   # Identities the devShell tries for secrets/key.age, in order; unreadable
   # ones and public halves are skipped. Shell words, expanded (globs too) when
   # the devShell starts. The default matches the wizard's: every ~/.ssh/id_*.
@@ -92,10 +98,11 @@ let
   agenixKeyPath = import ./agenix-key-path.nix;
 
   # Host-repo files, relative to the repository root (templates/host-repo).
-  keyAgeName = "secrets/key.age";
+  hostPath = p: if hostDir == "." then p else "${hostDir}/${p}";
+  keyAgeName = hostPath "secrets/key.age";
   keyAge = self + "/${keyAgeName}";
   tokenAge = self + "/secrets/github-token.age";
-  settingsFile = self + "/${optionRoot}-settings.json";
+  settingsFile = self + "/${hostPath "${optionRoot}-settings.json"}";
   haveKey = isRepo && builtins.pathExists keyAge;
   haveToken = isRepo && builtins.pathExists tokenAge;
 
@@ -119,6 +126,11 @@ let
         (lib.mkIf haveToken {
           age.secrets.github-token.file = tokenAge;
           installHelper.githubTokenFile = config.age.secrets.github-token.path;
+        })
+        # One of several machines in the repository: keep switching to its own
+        # configuration, not to `default`.
+        (lib.mkIf (hostDir != ".") {
+          installHelper.repo.attr = lib.mkDefault config.networking.hostName;
         })
       ];
     };
@@ -239,15 +251,17 @@ let
 in
 assert lib.assertMsg (isRepo != (upstream != null))
   "lib.mkHost: set exactly one of repo (a host repository) or upstream (the project's own installer).";
+assert lib.assertMsg (hostDir == "." || isRepo)
+  "lib.mkHost: hostDir is for a host repository (repo), not the project's own installer (upstream).";
 {
   nixosModules.default = hostModule;
 
   # `install` is what every installer lays down; the same system under the
-  # machine's name (and, for a host repo, as `default`, which the machine
-  # tracks) is what it rebuilds, so the two cannot drift.
+  # machine's name (and, for a single-machine host repo, as `default`, which
+  # the machine tracks) is what it rebuilds, so the two cannot drift.
   nixosConfigurations =
     removeAttrs ih.nixosConfigurations (lib.optional (!guided) "installTemplate")
-    // lib.optionalAttrs isRepo { default = installSystem; }
+    // lib.optionalAttrs (isRepo && hostDir == ".") { default = installSystem; }
     // {
       ${installSystem.config.networking.hostName} = installSystem;
     };

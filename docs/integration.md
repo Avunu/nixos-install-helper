@@ -356,6 +356,30 @@ minted per machine) are gone; passing `hostRepo` is an error pointing here.
 Repositories they created keep working: they call `mkProject` with
 `flakeStyle = "repo"` directly.
 
+### Several machines in one repository
+
+Give each machine a directory and call `mkHost` once per machine with
+`hostDir`. Then merge the results:
+
+```nix
+mkHost = name: project.lib.mkHost {
+  inherit self nixpkgs;
+  repo = "github:Owner/hosts";
+  hostDir = "hosts/${name}";      # hosts/<name>/<optionRoot>-settings.json, …/secrets/key.age
+  modules = [ ./common.nix (./hosts + "/${name}/host.nix") ];
+};
+a = mkHost "alpha";
+b = mkHost "beta";
+# nixosConfigurations = b.nixosConfigurations // a.nixosConfigurations;
+```
+
+With `hostDir` set, a machine tracks `<repo>#<hostName>`
+(`installHelper.repo.attr`), not `#default`. No `default` is emitted, so
+alias one yourself if a machine already tracks it.
+`secrets/github-token.age` stays at the root and is encrypted to every
+machine's identity. Each call also returns `install`, `packages` and `apps`.
+Take them from the machine you install from: the last one merged wins.
+
 ## Bootstrapping a repository: `bootstrap`
 
 `lib.mkHost` passes one of these for you. `bootstrap` is the general hook: pass a program (a
