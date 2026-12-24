@@ -79,8 +79,12 @@ schema exclusions, guided vs. unattended tradeoffs — see
 
 ```sh
 nix develop        # nixfmt, gum, jq, check-jsonschema, shellcheck
-nix flake check    # module checks, example smoke-test, devShell/formatter builds
+nix build .#checks.x86_64-linux.configure    # one check; tests/default.nix lists them
 ```
+
+CI builds every check on a self-hosted runner with KVM. `offline-install-unattended`
+and `offline-install-guided` boot a real installer ISO without a network and install
+the small machine in `tests/machine.nix` from it.
 
 `examples/minimal` is a tiny consumer used to smoke-test `mkProject`'s schema
 path without building a full ISO.

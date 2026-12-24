@@ -149,7 +149,7 @@ if [ -n "${IH_PRE_INSTALL:-}" ]; then
     # nixos-anywhere wants to be told what it would install even when asked for
     # the kexec alone. It builds neither: that is the second run's, after the hook.
     if [ -n "${IH_STORE_PATHS:-}" ]; then
-        # shellcheck disable=SC2086  # two paths, split on purpose
+        # shellcheck disable=SC2206  # two paths, split on purpose
         what=(--store-paths $IH_STORE_PATHS)
     else
         what=(--flake "${FLAKE}#${HOST_ATTR}")
