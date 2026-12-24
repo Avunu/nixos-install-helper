@@ -19,6 +19,12 @@
       inputs.nixos-stable.follows = "nixpkgs";
       inputs.disko.follows = "disko";
     };
+    # Its console module, for the installer ISO. As source: a flake input would
+    # bring its own inputs into every consumer's lock and onto every ISO.
+    nixos-common = {
+      url = "github:Avunu/nixos-common/release";
+      flake = false;
+    };
   };
 
   outputs =
@@ -27,6 +33,7 @@
       nixpkgs,
       disko,
       nixos-anywhere,
+      nixos-common,
     }:
     let
       lib = nixpkgs.lib;
@@ -43,6 +50,7 @@
         # The one entrypoint most projects use.
         mkProject = import ./lib/mk-project.nix {
           inherit lib disko;
+          nixosCommon = nixos-common;
           frameworkSelf = self;
           nixosAnywhere = nixos-anywhere;
         };
@@ -83,6 +91,7 @@
           import ./lib/mk-installer-iso.nix (
             {
               inherit lib nixpkgs disko;
+              nixosCommon = nixos-common;
             }
             // a
           );

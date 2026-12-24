@@ -70,6 +70,23 @@
         "type": "github"
       }
     },
+    "nixos-common": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798125751,
+        "narHash": "sha256-1UEHV2z/baSnyLec3PHnAyjpJOZBVY7Lvl1IXAlS3Lk=",
+        "owner": "Avunu",
+        "repo": "nixos-common",
+        "rev": "cc36e27d6b19f3935b4805fd0f95b1d641e53754",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Avunu",
+        "ref": "release",
+        "repo": "nixos-common",
+        "type": "github"
+      }
+    },
     "nixos-images": {
       "inputs": {
         "nixos-stable": [
@@ -115,6 +132,7 @@
       "inputs": {
         "disko": "disko",
         "nixos-anywhere": "nixos-anywhere",
+        "nixos-common": "nixos-common",
         "nixpkgs": "nixpkgs"
       }
     },
