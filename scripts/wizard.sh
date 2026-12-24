@@ -16,6 +16,7 @@ source "${SCRIPT_DIR}/lib-flake.sh"
 source "${SCRIPT_DIR}/lib-assets.sh"
 # shellcheck source=lib-build.sh
 source "${SCRIPT_DIR}/lib-build.sh"
+# shellcheck disable=SC2034 # read by lib-build.sh
 FLAKE="$(resolve_flake)"
 load_age_assets
 
@@ -67,6 +68,7 @@ deploy_choices=(
 [ "${IH_GUIDED:-1}" = "1" ] && deploy_choices+=("Guided ISO       (generic, choose identity on the target box)")
 choice=$(gum choose --header "How do you want to deploy?" "${deploy_choices[@]}")
 
+# shellcheck disable=SC2034 # read by lib-build.sh
 impure=()
 case "$choice" in
   Network*)

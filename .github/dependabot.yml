@@ -12,6 +12,20 @@ updates:
       nix:
         patterns: ["*"]
 
+  # This repository's own workflow
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: [dependencies]
+    commit-message:
+      prefix: chore
+    groups:
+      actions:
+        patterns: ["*"]
+
   # Workflow actions in the host-repo template (copied into host repositories)
   - package-ecosystem: github-actions
     directory: /templates/host-repo

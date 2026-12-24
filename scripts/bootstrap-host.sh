@@ -24,6 +24,7 @@
 #   IH_HOST_TEMPLATE  the directory to copy (templates/host-repo, project values
 #                     already substituted)
 #   IH_HOST_ROOT      the project's option root: names the settings file
+#   IH_SCHEMA         the project's settings schema: the host name's rule is read from it
 #   IH_UPSTREAM       the flake ref the new repository takes the project from
 #   IH_ADMIN_KEYS     JSON list of SSH public keys that can decrypt every
 #                     machine's secrets, beside the machine's own sshKeys
@@ -70,8 +71,84 @@ if [ ! -f "$SETTINGS_SRC" ]; then
     IH_CONFIGURE_NO_NEXT=1 bash "${IH_SCRIPTS}/configure.sh" installer/settings.json
 fi
 [ -f "$SETTINGS_SRC" ] || die "No ${SETTINGS_SRC}: the questionnaire wrote nothing."
-jq -e 'type == "object"' "$SETTINGS_SRC" >/dev/null || die "${SETTINGS_SRC} is not a JSON object."
-HOST=$(jq -r '.hostName // .hostname // "nixos"' "$SETTINGS_SRC")
+# Slurp: a file of two documents passes `type == "object"` on its last document alone, and NixOS refuses it.
+jq -s -e 'length == 1 and (.[0] | type == "object")' "$SETTINGS_SRC" >/dev/null || die "${SETTINGS_SRC} is not a single JSON object."
+# ── 1b. The host name ────────────────────────────────────────────────────────
+# Its rule is the one the project's schema gives the host name under this option
+# root: the pattern and description of hostName there (nixos-dev-workstation
+# declares it as a strMatching type). A schema that gives no pattern for it leaves
+# nothing to check. The legacy key hostname is refused unless the schema declares
+# it: NixOS refuses an option nobody declares, so the repository would not evaluate.
+if [ ! -r "${IH_SCHEMA:-}" ] || ! jq -e . "$IH_SCHEMA" >/dev/null 2>&1; then
+    die "IH_SCHEMA is not a readable settings schema, so ${SETTINGS_SRC} cannot be checked."
+fi
+# Both keys at once are refused. The legacy key alone is used only when the schema declares it.
+if jq -e 'has("hostName") and has("hostname")' "$SETTINGS_SRC" >/dev/null; then
+    die "${SETTINGS_SRC} has both hostName and hostname. Delete hostname, then run this again."
+fi
+HOST_KEY=hostName
+if jq -e 'has("hostname")' "$SETTINGS_SRC" >/dev/null; then
+    jq -e --arg r "$IH_HOST_ROOT" '(.properties[$r].properties // {}) | has("hostname")' "$IH_SCHEMA" >/dev/null ||
+        die "hostname in ${SETTINGS_SRC} is not an option of ${IH_HOST_ROOT}. Rename it to hostName, then run this again."
+    HOST_KEY=hostname
+fi
+
+# A key that is absent means the default, nixos: the module default applies and there is no value to check.
+HOST=nixos
+HOST_PATTERN=
+HOST_RULE=
+if jq -e --arg k "$HOST_KEY" 'has($k)' "$SETTINGS_SRC" >/dev/null; then
+    HOST_TYPE=$(jq -r --arg k "$HOST_KEY" '.[$k] | type' "$SETTINGS_SRC")
+    if [ "$HOST_TYPE" != string ]; then
+        case "$HOST_TYPE" in
+            null) type_text=null ;;
+            number) type_text="a number" ;;
+            boolean) type_text="a boolean" ;;
+            array) type_text="an array" ;;
+            *) type_text="an object" ;;
+        esac
+        die "${HOST_KEY} in ${SETTINGS_SRC} is ${type_text}, not a string. Set it to a host name, then run this again."
+    fi
+    # The shell cannot hold a NUL byte, so such a value is refused before it is read.
+    jq -e --arg k "$HOST_KEY" '(.[$k] | index("\u0000")) == null' "$SETTINGS_SRC" >/dev/null ||
+        die "${HOST_KEY} in ${SETTINGS_SRC} contains a NUL byte. Set it to a host name, then run this again."
+    # printf x keeps a trailing newline, which command substitution would strip.
+    HOST=$(jq -j --arg k "$HOST_KEY" '.[$k]' "$SETTINGS_SRC"; printf x)
+    HOST=${HOST%x}
+    # An empty name is refused whatever the schema says: a schema without a pattern would otherwise pass it.
+    [ -n "$HOST" ] || die "${HOST_KEY} in ${SETTINGS_SRC} is empty. Set it to a host name, then run this again."
+    case "$HOST" in
+        *$'\n'*) die "${HOST_KEY} in ${SETTINGS_SRC} contains a line break. Set it to a single line, then run this again." ;;
+    esac
+    # Printable ASCII without spaces: under LC_ALL=C, [:graph:] is the bytes 0x21 to 0x7e only.
+    if (LC_ALL=C; [[ $HOST == *[![:graph:]]* ]]); then
+        die "${HOST_KEY} in ${SETTINGS_SRC} contains a character that is not printable ASCII without spaces. Change it there, then run this again."
+    fi
+    # The name is substituted into the template with sed, and these characters would break that substitution or the Nix text.
+    case "$HOST" in
+        *'"'* | *\\* | *'$'* | *'&'* | *'|'*)
+            die "${HOST_KEY} in ${SETTINGS_SRC} contains one of the characters double quote, backslash, dollar, ampersand or pipe, which a host name cannot use. Change it there, then run this again." ;;
+    esac
+    HOST_PATTERN=$(jq -r --arg r "$IH_HOST_ROOT" --arg k "$HOST_KEY" '.properties[$r].properties[$k].pattern // empty' "$IH_SCHEMA")
+    HOST_RULE=$(jq -r --arg r "$IH_HOST_ROOT" --arg k "$HOST_KEY" '.properties[$r].properties[$k].description // empty' "$IH_SCHEMA")
+    if ! jq -e --arg r "$IH_HOST_ROOT" --arg k "$HOST_KEY" '(.properties[$r].properties // {}) | has($k)' "$IH_SCHEMA" >/dev/null; then
+        echo "${HOST_KEY} in ${SETTINGS_SRC} is not in the settings schema of ${IH_HOST_ROOT}, so its rule cannot be checked here. NixOS checks it when the repository is evaluated." >&2
+    elif [ -z "$HOST_PATTERN" ]; then
+        echo "${HOST_KEY} in ${SETTINGS_SRC}: the settings schema gives it no pattern, so the name is not checked here. NixOS checks it when the repository is evaluated." >&2
+    else
+        # At this point the value is printable ASCII, where the jq test and the NixOS builtins.match agree.
+        # The jq $ also matches before a final newline, which is why the line-break check comes first.
+        rc=0
+        jq -en --arg v "$HOST" --arg p "$HOST_PATTERN" '$v | test($p)' >/dev/null || rc=$?
+        if [ "$rc" -eq 1 ]; then
+            allowed="a value matching ${HOST_PATTERN}"
+            if [ -n "$HOST_RULE" ]; then allowed="${HOST_RULE%.}"; fi
+            die "${HOST_KEY} '${HOST}' in ${SETTINGS_SRC} is not a valid host name. Allowed: ${allowed}. Change it there, then run this again."
+        elif [ "$rc" -ne 0 ]; then
+            die "The schema pattern for ${HOST_KEY} cannot be checked (jq exit ${rc}). Fix the settings schema, then run this again."
+        fi
+    fi
+fi
 
 # ── 2. Name and place ────────────────────────────────────────────────────────
 gh_login=$(gh api user -q .login 2>/dev/null || true)

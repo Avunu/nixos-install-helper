@@ -37,6 +37,8 @@
     }:
     let
       lib = nixpkgs.lib;
+      # The small machine this repository's own checks install (tests/).
+      testProject = import ./tests/project.nix { inherit self nixpkgs disko; };
       forAllSystems = lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
@@ -132,5 +134,20 @@
         import ./examples/minimal { inherit self nixpkgs system; }
         // import ./examples/cluster-node { inherit self nixpkgs system; }
       );
+
+      # ── Checks (.github/workflows/ci.yml builds each as its own job) ─────────
+      checks.x86_64-linux = import ./tests {
+        inherit self nixpkgs testProject;
+        system = "x86_64-linux";
+      };
+
+      # What the test ISOs install. An installer evaluates its own flake on the
+      # target, so the machine has to be an output of this one.
+      nixosConfigurations = testProject.nixosConfigurations;
+
+      # nixos-common's CI scripts, at the revision flake.lock pins.
+      packages.x86_64-linux.ci-tools =
+        nixpkgs.legacyPackages.x86_64-linux.runCommand "ci-tools" { }
+          "cp -r ${nixos-common}/tools/ci $out";
     };
 }

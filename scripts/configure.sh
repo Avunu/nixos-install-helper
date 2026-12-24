@@ -50,7 +50,8 @@ choose_iface() {
 collect_value() {
     local schema="$1" name="$2"
     local t; t=$(prim_type "$schema")
-    local def; def=$(jq -c '.default // empty' <<<"$schema")
+    # The default as JSON, if the schema has one. `// empty` would drop a null default, and a nullable option needs null.
+    local def; def=$(jq -c 'if has("default") then .default else empty end' <<<"$schema")
     local hint; hint=$(hint_for "$name")
     local desc; desc=$(jq -r '.description // empty' <<<"$schema")
     local header="$name"; [ -n "$desc" ] && header="$name — $desc"
@@ -75,7 +76,37 @@ collect_value() {
         case "$hint" in
           disk-device) v=$(choose_disk "$header") ;;
           net-iface)   v=$(choose_iface "$header") ;;
-          *) local d; d=$(jq -r '.default // ""' <<<"$schema"); v=$(gum input --header "$header" --value "$d" </dev/tty) ;;
+          *)
+            # Free text: asked again until the answer matches the schema's pattern.
+            local d pat rc shown
+            d=$(jq -r '.default // ""' <<<"$schema")
+            pat=$(jq -r '.pattern // empty' <<<"$schema")
+            shown="$d"
+            while :; do
+              # A re-ask is prefilled with the rejected answer, not the default.
+              # Cancelling it (Ctrl-C) ends the questionnaire: asked again, it could not be left.
+              v=$(gum input --header "$header" --value "$shown" </dev/tty) || return
+              # An empty answer takes the default below, unchecked, when the schema has one.
+              # Without a default, an empty answer is checked like any other: a pattern may refuse it.
+              [ -z "$v" ] && [ -n "$def" ] && break
+              [ -z "$pat" ] && break
+              rc=0
+              jq -en --arg v "$v" --arg p "$pat" '$v | test($p)' >/dev/null 2>&1 || rc=$?
+              [ "$rc" -eq 0 ] && break
+              if [ "$rc" -ne 1 ]; then
+                # jq exits 1 for no match. Any other status means the pattern does not
+                # compile: accept the answer unchecked, rather than ask forever.
+                echo "$name: the schema pattern cannot be checked (jq exit $rc); accepted unchecked." >&2
+                break
+              fi
+              # What is expected, then the pattern it is checked against.
+              if [ -n "$desc" ]; then
+                  echo "$name: '$v' is not valid. Expected: ${desc%.}. Pattern: $pat" >&2
+              else
+                  echo "$name: '$v' is not valid. Pattern: $pat" >&2
+              fi
+              shown="$v"
+            done ;;
         esac
         if [ -z "$v" ]; then echo "${def:-\"\"}"; else jq -n --arg v "$v" '$v'; fi ;;
     esac
@@ -93,7 +124,7 @@ collect_object() {
     for key in "${keys[@]}"; do
         [ -z "$key" ] && continue
         sub=$(jq -c --arg k "$key" '.properties[$k]' <<<"$schema")
-        val=$(collect_value "$sub" "${prefix}${key}")
+        val=$(collect_value "$sub" "${prefix}${key}") || return
         out=$(jq -c --arg k "$key" --argjson v "$val" '. + {($k): $v}' <<<"$out")
     done
     echo "$out"
@@ -103,7 +134,11 @@ gum style --border double --padding "1 2" --border-foreground 212 \
     "Install configuration" "Answer the prompts; flat per-root settings files are written."
 
 # Walk the (nested) schema — its top-level properties are the option roots.
-RESULT=$(collect_object "$SCHEMA" "")
+RESULT=$(collect_object "$SCHEMA" "") || {
+    rc=$?
+    echo "Stopped before the last question: nothing was written." >&2
+    exit "$rc"
+}
 
 # Validate against the schema before writing (best-effort; non-fatal if the
 # validator is unavailable).

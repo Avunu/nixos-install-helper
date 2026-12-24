@@ -26,6 +26,7 @@ install_choices=("Unattended ISO  (pre-seeded, per-host, installs with no intera
 install_choices+=("Network install (nixos-anywhere over SSH to a reachable target)")
 choice=$(gum choose --header "Deployment path:" "${install_choices[@]}")
 
+# shellcheck disable=SC2034 # read by lib-build.sh
 impure=()
 case "$choice" in
   Unattended*)

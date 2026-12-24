@@ -1,0 +1,82 @@
+# The merge gate: every check in tests/, each built as its own job on a self-hosted runner
+# with KVM. The scripts are nixos-common's (tools/ci there), at the revision in flake.lock.
+#
+# This runs a pull request's code on our runners. The `if:` below skips a fork's, but a fork
+# can edit this file: what stops it is the repository setting that every external
+# contributor's run needs approval. Make `ci-gate` the one required check; it fails unless
+# every job succeeded, skipped ones included.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels the older run. Nothing else is cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  list:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, x64, kvm]
+    timeout-minutes: 30
+    outputs:
+      checks: ${{ steps.list.outputs.checks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Assign, then echo: a failing $(...) inside echo's argument is lost under `bash -e`.
+      - name: Fetch the CI scripts
+        run: |
+          tools=$(nix build --no-link --print-out-paths .#ci-tools)
+          echo "CI_TOOLS=$tools" >> "$GITHUB_ENV"
+      - id: list
+        name: List the checks
+        run: |
+          checks=$("$CI_TOOLS/list.sh" checks.x86_64-linux)
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: list
+    name: check (${{ matrix.check }})
+    runs-on: [self-hosted, linux, x64, kvm]
+    # Includes the wait for one of the host's VM slots (nixos-common's tools/ci/build.sh).
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        check: ${{ fromJSON(needs.list.outputs.checks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the CI scripts
+        run: |
+          tools=$(nix build --no-link --print-out-paths .#ci-tools)
+          echo "CI_TOOLS=$tools" >> "$GITHUB_ENV"
+      # Each job may land on a different runner; each one checks its own.
+      - name: Runner preflight
+        run: '"$CI_TOOLS/preflight.sh"'
+      - name: Build
+        env:
+          ATTR: checks.x86_64-linux.${{ matrix.check }}
+        run: '"$CI_TOOLS/build.sh" "$ATTR"'
+
+  ci-gate:
+    needs: [list, check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null || {
+            echo "ci-gate: a job did not succeed (failed, cancelled or skipped)" >&2
+            exit 1
+          }
