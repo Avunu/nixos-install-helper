@@ -53,7 +53,9 @@
   # The disk disko-install is pointed at, as the guest sees it.
   diskDevice ? "/dev/vda",
   name ? "offline-install",
-  diskSizeGiB ? 64,
+  # Sparse, so only what is written costs anything: big enough for a build host's 96 GiB
+  # of swap beside its system.
+  diskSizeGiB ? 256,
   memorySizeMiB ? 8192,
   cores ? 4,
   # Wall-clock ceiling for the install itself. It copies the whole system

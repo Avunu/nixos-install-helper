@@ -82,6 +82,16 @@ let
   #
   # So bake both. Each variant costs three small paths on top of a closure they
   # otherwise share completely.
+  #
+  # The revision is the other difference. The ISO carries the flake as a plain
+  # directory, which has no `self.rev`, so a system that records its flake's
+  # revision (mkHost's all do) evaluates to null there. It is baked into
+  # `nixos-version`, and so into system-path and /etc: nothing else differs, and
+  # the install still wants to build over a thousand derivations.
+  revisionIsTheFlakes =
+    target.config.system.configurationRevision != null
+    && target.config.system.configurationRevision == flakeSelf.rev or flakeSelf.dirtyRev or null;
+
   installVariant =
     canTouchEfiVariables:
     target.extendModules {
@@ -91,6 +101,7 @@ let
           {
             boot.loader.efi.canTouchEfiVariables = lib.mkVMOverride canTouchEfiVariables;
             boot.loader.grub.devices = lib.mkVMOverride grubDevices;
+            system.configurationRevision = lib.mkIf revisionIsTheFlakes (lib.mkVMOverride null);
           }
         )
       ];
