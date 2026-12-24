@@ -84,7 +84,8 @@ collect_value() {
             shown="$d"
             while :; do
               # A re-ask is prefilled with the rejected answer, not the default.
-              v=$(gum input --header "$header" --value "$shown" </dev/tty)
+              # Cancelling it (Ctrl-C) ends the questionnaire: asked again, it could not be left.
+              v=$(gum input --header "$header" --value "$shown" </dev/tty) || return
               # An empty answer takes the default below, unchecked, when the schema has one.
               # Without a default, an empty answer is checked like any other: a pattern may refuse it.
               [ -z "$v" ] && [ -n "$def" ] && break
@@ -123,7 +124,7 @@ collect_object() {
     for key in "${keys[@]}"; do
         [ -z "$key" ] && continue
         sub=$(jq -c --arg k "$key" '.properties[$k]' <<<"$schema")
-        val=$(collect_value "$sub" "${prefix}${key}")
+        val=$(collect_value "$sub" "${prefix}${key}") || return
         out=$(jq -c --arg k "$key" --argjson v "$val" '. + {($k): $v}' <<<"$out")
     done
     echo "$out"
@@ -133,7 +134,11 @@ gum style --border double --padding "1 2" --border-foreground 212 \
     "Install configuration" "Answer the prompts; flat per-root settings files are written."
 
 # Walk the (nested) schema — its top-level properties are the option roots.
-RESULT=$(collect_object "$SCHEMA" "")
+RESULT=$(collect_object "$SCHEMA" "") || {
+    rc=$?
+    echo "Stopped before the last question: nothing was written." >&2
+    exit "$rc"
+}
 
 # Validate against the schema before writing (best-effort; non-fatal if the
 # validator is unavailable).
