@@ -15,6 +15,8 @@
   lib,
   nixpkgs,
   disko,
+  # nixos-common's source.
+  nixosCommon,
   system,
   # The consuming flake's `self`; its source is shipped to /etc/installer-flake
   # for disko-install to re-evaluate offline, and its inputs are baked.
@@ -84,6 +86,7 @@ nixpkgs.lib.nixosSystem {
   inherit system;
   modules = [
     "${nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
+    "${nixosCommon}/modules/console.nix"
   ]
   ++ isoModules
   ++ [
@@ -216,58 +219,42 @@ nixpkgs.lib.nixosSystem {
 
         # ── Console: installer on tty1, kmscon debug shells on tty2…6 ─────────
         # kmscon gives the debug VTs real scrollback (Shift+PageUp). It normally
-        # also claims tty1 (pulled into getty.target); we drop that pull-in and
-        # hand tty1 to a dedicated, discoverable install service instead.
+        # also claims tty1; nixosCommon.console, below, keeps it off there.
         services.kmscon = {
           enable = true;
           config.sb-size = 50000;
         };
         services.getty.autologinUser = lib.mkForce "root"; # debug VTs
 
-        # Remove the kmscon `kmsconvt@tty1.service` pull-in so the install service
-        # can own tty1. kmscon still serves tty2…6 via its `autovt@` alias.
-        systemd.targets.getty.wants = lib.mkForce [ ];
-
         # The installer as a real systemd unit — findable (`systemctl status
-        # nixos-install`), journal-logged (`journalctl -u nixos-install`), and
-        # robust (no dependency on login-shell profile sourcing). `tty-force`
-        # gives the script a controlling terminal so its Enter-countdown, gum
-        # prompts (guided), pager and debug shell (on failure) all work.
-        systemd.services.nixos-install = {
+        # nixos-install`) and robust (no dependency on login-shell profile
+        # sourcing), with a controlling terminal so its Enter-countdown, gum
+        # prompts (guided), pager and debug shell (on failure) all work. It logs
+        # to /tmp/install-helper.log (the scripts tee there), not the journal.
+        nixosCommon.console = {
+          enable = true;
+          name = "nixos-install";
           description = "nixos-install-helper: run the installer on boot";
-          wantedBy = [ "multi-user.target" ];
-          after = [ "systemd-user-sessions.service" ];
-          conflicts = [ "getty@tty1.service" ];
-          restartIfChanged = false;
+          command = [
+            (lib.getExe pkgs.bashInteractive)
+            "${installScript}"
+          ];
+          root = true;
+          once = true;
+          # gum draws its UI on stderr (stdout carries the chosen value), and
+          # checks that it is a terminal.
+          stderr = "tty";
+          # Keep kernel log spam from painting over the menus mid-render.
+          quietKernel = true;
           # A systemd unit gets no system PATH — give the script every tool it
           # calls (jq, gum, disko-install, lsblk, coreutils, reboot, …).
           path = installerTools;
-          # A bare service inherits no TERM/locale (agetty/login would set them).
-          # gum/bubbletea need TERM for cursor addressing and a UTF-8 locale for
-          # its box-drawing glyphs — without these the menus render as garbage.
-          environment = {
-            TERM = "linux";
-            LANG = "C.UTF-8";
-            LC_ALL = "C.UTF-8";
-          };
-          script = "${pkgs.bashInteractive}/bin/bash ${installScript}";
-          serviceConfig = {
-            Restart = "no";
-            # BOTH stdout and stderr must be the real tty. gum draws its UI on
-            # stderr (stdout carries the chosen value); routing stderr to
-            # journald makes it a pipe, so gum's isatty() fails and it renders
-            # corrupted. Log to /tmp/install-helper.log (the scripts tee there)
-            # instead of the journal so the interactive UI stays clean.
-            StandardInput = "tty-force";
-            StandardOutput = "tty";
-            StandardError = "tty";
-            TTYPath = "/dev/tty1";
-            TTYReset = true;
-            TTYVHangup = true;
-            Type = "idle";
-            # Keep kernel log spam from painting over the menus mid-render.
-            ExecStartPre = "-${pkgs.util-linux}/bin/dmesg --console-level 1";
-          };
+        };
+        # A UTF-8 locale the ISO has without a locale archive, for gum's
+        # box-drawing glyphs.
+        systemd.services.nixos-install.environment = {
+          LANG = "C.UTF-8";
+          LC_ALL = "C.UTF-8";
         };
 
         # ── Lighten the installer image ───────────────────────────────────────

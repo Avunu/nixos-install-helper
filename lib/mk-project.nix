@@ -11,6 +11,8 @@
   frameworkSelf,
   disko,
   nixosAnywhere,
+  # nixos-common's source, for the installer ISO's console.
+  nixosCommon,
 }:
 args@{
   nixpkgs,
@@ -650,6 +652,7 @@ let
         lib
         nixpkgs
         disko
+        nixosCommon
         system
         target
         settingsDir
