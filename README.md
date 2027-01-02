@@ -1,5 +1,20 @@
 # nixos-install-helper
 
+> [!IMPORTANT]
+> **This repository has moved into [nixos-common](https://github.com/Avunu/nixos-common) and is archived.**
+> The installer is developed there, under [`installer/`](https://github.com/Avunu/nixos-common/tree/main/installer),
+> with its guide in [docs/installer.md](https://github.com/Avunu/nixos-common/blob/main/docs/installer.md).
+>
+> To move, change the input. `lib.mkProject`, `lib.mkHost`, `lib.agenixKeyPath`,
+> `nixosModules.installHelper` and the `installHelper.*` options kept their names.
+>
+> ```nix
+> inputs.nixos-common.url = "github:Avunu/nixos-common/release";
+> inputs.nixos-common.inputs.nixpkgs.follows = "nixpkgs";
+> ```
+>
+> What is here still works, but gets no more changes, security fixes to its inputs included.
+
 A schema-driven, offline-capable installer framework for NixOS flakes. One
 `mkProject` call turns a project's own NixOS options into a full installer:
 
